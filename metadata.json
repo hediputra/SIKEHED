@@ -1,0 +1,6 @@
+{
+  "name": "Presensi Desa",
+  "description": "Aplikasi presensi online berbasis GPS, koordinat, dan biometrik wajah khusus perangkat desa dengan fitur luring (offline) dan laporan otomatis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
