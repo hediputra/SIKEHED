@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -61,6 +62,12 @@ class AttendanceViewModel(
     private val _isOnline = MutableStateFlow(true)
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
+    // --- State: Geolocation Service ---
+    private val geolocationService = GeolocationService(application)
+
+    private val _fetchingRealLocation = MutableStateFlow(false)
+    val fetchingRealLocation: StateFlow<Boolean> = _fetchingRealLocation.asStateFlow()
+
     // --- State: UI Interactions ---
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
@@ -75,13 +82,26 @@ class AttendanceViewModel(
     init {
         updateDistance()
         createNotificationChannel()
+        loadReminderSettings()
     }
 
     fun selectUser(user: User?) {
         _currentUser.value = user
+        
+        val context = getApplication<Application>()
+        val sharedPref = context.getSharedPreferences("PresensiDesaPrefs", Context.MODE_PRIVATE)
+        val editor = sharedPref.edit()
+        
         if (user != null) {
+            editor.putInt("active_user_id", user.id)
+            editor.putString("active_user_name", user.name)
+            editor.apply()
             loadTodayRecord(user.id)
+            loadReminderSettings()
         } else {
+            editor.remove("active_user_id")
+            editor.remove("active_user_name")
+            editor.apply()
             _todayRecord.value = null
         }
     }
@@ -121,6 +141,28 @@ class AttendanceViewModel(
         _distanceToOffice.value = distance
     }
 
+    fun requestRealGPSLocation(onCompleted: (String?) -> Unit = {}) {
+        _fetchingRealLocation.value = true
+        viewModelScope.launch {
+            val result = geolocationService.getCurrentCoordinate()
+            result.fold(
+                onSuccess = { (lat, lng) ->
+                    _userLatitude.value = lat
+                    _userLongitude.value = lng
+                    updateDistance()
+                    _mockLocationType.value = -1 // -1 signifies a Custom Real GPS location
+                    _fetchingRealLocation.value = false
+                    logCurrentLocationToFirestore("GPS_REFRESH")
+                    onCompleted(null)
+                },
+                onFailure = { error ->
+                    _fetchingRealLocation.value = false
+                    onCompleted(error.message ?: "Gagal mendeteksi koordinat lokasi saat ini.")
+                }
+            )
+        }
+    }
+
     fun applyMockLocation(type: Int) {
         _mockLocationType.value = type
         when (type) {
@@ -138,6 +180,23 @@ class AttendanceViewModel(
             }
         }
         updateDistance()
+        logCurrentLocationToFirestore("MOCK_LOCATION_CHANGE")
+    }
+
+    fun logCurrentLocationToFirestore(activityType: String = "PERIODIC") {
+        val user = _currentUser.value ?: return
+        viewModelScope.launch {
+            repository.firestoreService.logGeolocation(
+                userId = user.id.toString(),
+                userName = user.name,
+                latitude = _userLatitude.value,
+                longitude = _userLongitude.value,
+                accuracyMeters = 5.0,
+                distanceToOfficeMeters = _distanceToOffice.value,
+                isWithinOffice = isWithinBoundaries(),
+                activityType = activityType
+            )
+        }
     }
 
     fun isWithinBoundaries(): Boolean {
@@ -210,6 +269,7 @@ class AttendanceViewModel(
                 "Presensi Berhasil", 
                 "Selamat pagi ${user.name}, Anda berhasil Masuk Kerja pukul $timeStr (${status})."
             )
+            logCurrentLocationToFirestore("CLOCK_IN")
             onSuccess()
         }
     }
@@ -249,6 +309,7 @@ class AttendanceViewModel(
                 "Presensi Berhasil", 
                 "Terima kasih ${user.name}, Anda berhasil Keluar Kerja pukul $timeStr."
             )
+            logCurrentLocationToFirestore("CLOCK_OUT")
             onSuccess()
         }
     }
@@ -343,6 +404,25 @@ class AttendanceViewModel(
         context.startActivity(Intent.createChooser(intent, "Bagikan Laporan Kehadiran CSV/Excel"))
     }
 
+    // --- Monthly PDF Report Generator Hook ---
+    fun exportMonthlyReportPdf(context: Context, allUsers: List<com.example.data.User>): Uri? {
+        return com.example.ui.analytics.PdfReportGenerator.generateAttendancePdfReport(
+            context = context,
+            allRecords = allRecords.value,
+            allUsers = allUsers
+        )
+    }
+
+    fun sharePdfFile(context: Context, uri: Uri) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_SUBJECT, "Laporan Absensi Bulanan Perangkat Desa - PDF")
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Unduh/Bagikan Laporan Absensi Bulanan PDF"))
+    }
+
     // --- Helper Formatting & Dates ---
     fun formatDistance(meters: Double): String {
         return if (meters >= 1000) {
@@ -420,6 +500,102 @@ class AttendanceViewModel(
         }
         
         triggerPushNotification(reminderTitle, reminderMessage)
+    }
+
+    // --- Daily Reminder State Management & Alarm Scheduling ---
+    private val _dailyReminderEnabled = MutableStateFlow(true)
+    val dailyReminderEnabled: StateFlow<Boolean> = _dailyReminderEnabled.asStateFlow()
+
+    private val _dailyReminderTime = MutableStateFlow("08:00")
+    val dailyReminderTime: StateFlow<String> = _dailyReminderTime.asStateFlow()
+
+    fun loadReminderSettings() {
+        val context = getApplication<Application>()
+        val sharedPref = context.getSharedPreferences("PresensiDesaPrefs", Context.MODE_PRIVATE)
+        _dailyReminderEnabled.value = sharedPref.getBoolean("daily_reminder_enabled", true)
+        _dailyReminderTime.value = sharedPref.getString("daily_reminder_time", "08:00") ?: "08:00"
+    }
+
+    fun updateReminderEnabled(enabled: Boolean) {
+        _dailyReminderEnabled.value = enabled
+        val context = getApplication<Application>()
+        val sharedPref = context.getSharedPreferences("PresensiDesaPrefs", Context.MODE_PRIVATE)
+        sharedPref.edit().putBoolean("daily_reminder_enabled", enabled).apply()
+        
+        if (enabled) {
+            val parts = _dailyReminderTime.value.split(":")
+            val h = parts.getOrNull(0)?.toIntOrNull() ?: 8
+            val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            scheduleDailyReminderAlarm(h, m)
+        } else {
+            cancelDailyReminderAlarm()
+        }
+    }
+
+    fun updateReminderTime(timeLabel: String) {
+        _dailyReminderTime.value = timeLabel
+        val context = getApplication<Application>()
+        val sharedPref = context.getSharedPreferences("PresensiDesaPrefs", Context.MODE_PRIVATE)
+        sharedPref.edit().putString("daily_reminder_time", timeLabel).apply()
+
+        if (_dailyReminderEnabled.value) {
+            val parts = timeLabel.split(":")
+            val h = parts.getOrNull(0)?.toIntOrNull() ?: 8
+            val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            scheduleDailyReminderAlarm(h, m)
+        }
+    }
+
+    fun scheduleDailyReminderAlarm(hour: Int, minute: Int) {
+        val context = getApplication<Application>()
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        
+        val intent = Intent(context, com.example.receiver.ReminderReceiver::class.java)
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            999,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        
+        val calendar = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        
+        if (calendar.timeInMillis <= System.currentTimeMillis()) {
+            calendar.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        
+        alarmManager.cancel(pendingIntent)
+        alarmManager.setInexactRepeating(
+            AlarmManager.RTC_WAKEUP,
+            calendar.timeInMillis,
+            AlarmManager.INTERVAL_DAY,
+            pendingIntent
+        )
+    }
+
+    fun cancelDailyReminderAlarm() {
+        val context = getApplication<Application>()
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        
+        val intent = Intent(context, com.example.receiver.ReminderReceiver::class.java)
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            999,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        alarmManager.cancel(pendingIntent)
+    }
+
+    fun triggerInstantReminderSimulation() {
+        val context = getApplication<Application>()
+        val intent = Intent(context, com.example.receiver.ReminderReceiver::class.java)
+        context.sendBroadcast(intent)
     }
 
     fun registerFace(userId: Int, faceTemplate: String, onComplete: () -> Unit) {

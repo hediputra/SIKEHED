@@ -44,6 +44,8 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.Date
 import kotlinx.coroutines.launch
+import com.example.ui.analytics.Past30DaysAnalyticsDashboard
+import com.example.ui.analytics.GpsSignalStrengthComponent
 
 @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -358,6 +360,22 @@ fun MainAttendanceApp(
 
                             Spacer(modifier = Modifier.height(20.dp))
 
+                            val myRecords = allRecords.filter { it.userId == user.id }
+
+                            // Recharts-inspired Custom Canvas Dashboard View
+                            Past30DaysAnalyticsDashboard(
+                                userRecords = myRecords
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Daily Auto-reminder & Shift check-in configuration settings
+                            com.example.ui.analytics.DailyReminderSettingComponent(
+                                viewModel = viewModel
+                            )
+
+                            Spacer(modifier = Modifier.height(20.dp))
+
                             // Personal Attendance Log History title
                             Text(
                                 text = "Histori Kehadiran Saya",
@@ -366,8 +384,6 @@ fun MainAttendanceApp(
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
-
-                            val myRecords = allRecords.filter { it.userId == user.id }
                             if (myRecords.isEmpty()) {
                                 EmptyStatePlaceholder(text = "Belum ada histori presensi tercatat bulan ini.")
                             } else {
@@ -980,6 +996,68 @@ fun LocationStatusCard(
                 )
             }
 
+            Spacer(modifier = Modifier.height(14.dp))
+
+            val fetchingRealLoc by viewModel.fetchingRealLocation.collectAsStateWithLifecycle()
+
+            // Real-time GPS Satellites Lock indicator & verification helper
+            GpsSignalStrengthComponent(
+                mockLocationType = selectedMockType,
+                distanceToOffice = distance,
+                isWithinBounds = isWithinBounds,
+                fetching = fetchingRealLoc
+            )
+
+            // Real GPS Hardware Sensor Interface
+            Spacer(modifier = Modifier.height(14.dp))
+            val context = LocalContext.current
+            
+            Button(
+                onClick = {
+                    viewModel.requestRealGPSLocation { error ->
+                        val msg = error ?: "Koordinat GPS riil berhasil diperbarui!"
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
+                enabled = !fetchingRealLoc,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .testTag("btn_capture_real_gps"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                if (fetchingRealLoc) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.5.dp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Menangkap Sinyal Satelit...",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.LocationOn,
+                        contentDescription = "Real GPS",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Gunakan GPS Riil Perangkat",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
             // Mock Simulator Switches to make user testing/evaluating seamless and fun!
             Spacer(modifier = Modifier.height(14.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1237,23 +1315,126 @@ fun ManagerAnalyticsDashboard(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
 
-            Button(
-                onClick = hasExcelExport,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF2E7D32)
-                ),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("btn_export_csv")
-            ) {
-                Icon(imageVector = Icons.Default.Share, contentDescription = "Export CSV", modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Kirim Laporan", fontSize = 11.sp)
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp)
+                .testTag("admin_verification_pdf_card"),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Description,
+                            contentDescription = "Document Report",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Laporan Absensi Bulanan Resmi",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = "Laporan PDF berwarna dengan KOP DESA resmi dan kolom tanda tangan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // PDF Document Button
+                    Button(
+                        onClick = {
+                            val uri = viewModel.exportMonthlyReportPdf(context, allUsers)
+                            if (uri != null) {
+                                viewModel.sharePdfFile(context, uri)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFC62828) // Professional PDF Red
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .testTag("btn_export_pdf"),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Print,
+                            contentDescription = "Print PDF",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Unduh PDF Resmi",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+
+                    // CSV / Excel Share Button
+                    OutlinedButton(
+                        onClick = hasExcelExport,
+                        border = BorderStroke(1.dp, Color(0xFF2E7D32)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = Color(0xFF2E7D32)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .testTag("btn_export_csv"),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Export Excel",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Kirim Excel/CSV",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         // Grid Statistics
         val officerCount = allUsers.filter { it.role != "Manager" }.size
@@ -1518,16 +1699,44 @@ fun FaceBiometricScanDialog(
     var resultMatchSuccess by remember { mutableStateOf(true) }
     var mockMatchConfidence by remember { mutableStateOf(0.95f) }
 
-    LaunchedEffect(Unit) {
-        // Slowly advance scanning slider
-        while (scanningProgress < 1.0f) {
-            kotlinx.coroutines.delay(100)
-            scanningProgress += 0.05f
+    // --- ML Kit Real-time Face Detection Hooks ---
+    var detectedFaceInfo by remember { mutableStateOf<FaceResult?>(null) }
+    var isFacePresent by remember { mutableStateOf(false) }
+
+    val faceAnalyzer = remember {
+        FaceAnalyzer(
+            onFaceDetected = { result ->
+                detectedFaceInfo = result
+                isFacePresent = true
+                resultMatchSuccess = true
+            },
+            onNoFaceDetected = {
+                isFacePresent = false
+            }
+        )
+    }
+
+    LaunchedEffect(isFacePresent, scanningProgress) {
+        if (scanningProgress < 1.0f) {
+            // Advancing scan progress dynamically if face is present or camera permission is absent
+            if (!hasCameraPermission || isFacePresent) {
+                kotlinx.coroutines.delay(100)
+                scanningProgress = (scanningProgress + 0.05f).coerceAtMost(1.0f)
+            }
+        } else {
+            // Scan finished, invoke callback
+            val matchConfidence = if (resultMatchSuccess) {
+                val realProb = detectedFaceInfo?.smilingProbability ?: 0f
+                if (realProb >= 0) {
+                    0.88f + (realProb * 0.10f)
+                } else {
+                    mockMatchConfidence
+                }
+            } else {
+                0.32f
+            }
+            onScanComplete(resultMatchSuccess, matchConfidence, "simulated_selfie_base64_data")
         }
-        
-        // Finalize match criteria
-        val matchConfidence = if (resultMatchSuccess) mockMatchConfidence else 0.32f
-        onScanComplete(resultMatchSuccess, matchConfidence, "simulated_selfie_base64_data")
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -1567,18 +1776,25 @@ fun FaceBiometricScanDialog(
                         .clip(RoundedCornerShape(16.dp))
                         .border(
                             width = 2.dp,
-                            color = if (scanningProgress < 1.0f) MaterialTheme.colorScheme.primary else Color(0xFF0110B981),
+                            color = if (!isFacePresent && hasCameraPermission) {
+                                MaterialTheme.colorScheme.error
+                            } else if (scanningProgress < 1.0f) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color(0xFF10B981)
+                            },
                             shape = RoundedCornerShape(16.dp)
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     CameraPreview(
                         modifier = Modifier.fillMaxSize(),
-                        hasCameraPermission = hasCameraPermission
+                        hasCameraPermission = hasCameraPermission,
+                        analyzer = faceAnalyzer
                     )
 
                     // Moving laser scanner bar on top of camera
-                    if (scanningProgress < 1.0f) {
+                    if (scanningProgress < 1.0f && (isFacePresent || !hasCameraPermission)) {
                         val infiniteTransition = rememberInfiniteTransition(label = "laser")
                         val yOffset by infiniteTransition.animateFloat(
                             initialValue = 0f,
@@ -1597,13 +1813,84 @@ fun FaceBiometricScanDialog(
                                 .background(Color(0xFF059669)) // Corporate green scanning laser
                         )
                     }
+
+                    // Face detection visual highlight overlay
+                    if (isFacePresent) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .border(1.5.dp, Color(0xFF10B981).copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                // Real-time Neural Feature tracking stats
+                if (hasCameraPermission) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isFacePresent) Color(0xFFD1FAE5) else Color(0xFFFEE2E2),
+                            modifier = Modifier.size(8.dp)
+                        ) {}
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isFacePresent) "Sinyal Biometrik: Wajah Terdeteksi" else "Posisikan Wajah Anda di Kamera",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isFacePresent) Color(0xFF065F46) else MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    if (isFacePresent && detectedFaceInfo != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val face = detectedFaceInfo!!
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Yaw: ${face.headEulerAngleY.toInt()}°",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Smile: ${if (face.smilingProbability >= 0) "${(face.smilingProbability * 100).toInt()}%" else "N/A"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
                 // Progress Bar representation of authentication matching
                 Text(
-                    text = if (scanningProgress < 1.0f) "Mengevaluasi Fitur Wajah... ${(scanningProgress * 100).toInt()}%" else "Pengenalan Wajah Selesai!",
+                    text = if (scanningProgress < 1.0f) {
+                        if (hasCameraPermission && !isFacePresent) "Menunggu Wajah Terdeteksi..." else "Mengevaluasi Fitur Wajah... ${(scanningProgress * 100).toInt()}%"
+                    } else "Pengenalan Wajah Selesai!",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium
                 )
